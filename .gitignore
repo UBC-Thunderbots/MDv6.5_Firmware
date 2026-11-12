@@ -36,6 +36,13 @@
 *.elf
 *.mk
 
+# Build artifacts
+*.su
+*.list
+*.map
+*.launch
+**/Debug/makefile
+
 .DS_Store
 
 .cache

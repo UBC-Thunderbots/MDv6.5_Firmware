@@ -142,16 +142,63 @@ int main(void)
   MX_OPAMP3_Init();
   MX_TIM1_Init();
   MX_TIM4_Init();
+  MX_USART1_UART_Init();
+
   MX_FDCAN1_Init();
   MX_SPI1_Init();
-  MX_MotorControl_Init();
-
+ // MX_MotorControl_Init();
   /* Initialize interrupts */
   MX_NVIC_Init();
   /* USER CODE BEGIN 2 */
 
-  /* DEBUG_LED solid on = got past MX_NVIC_Init into the motor code */
-  HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_SET);
+  //initzation interafce1
+  Interface_Init();
+
+
+
+  //OPEN LOOP CODE
+
+//  qd_f_t open_loop_current = {
+//     .q = 0.0f,
+//     .d = 0.5f
+//   };
+//
+//   MCI_SetOpenLoopCurrentMode(pMCI[M1]);
+//   MC_ProgramSpeedRampMotor1_F(0.0f, 0U);
+//   MC_SetCurrentReferenceMotor1_F(open_loop_current);
+//   (void)MC_StartMotor1();
+//
+//   HAL_Delay(500U);
+//
+//   open_loop_current.q = 0.5f;
+//   open_loop_current.d = 0.0f;
+//   MC_SetCurrentReferenceMotor1_F(open_loop_current);
+//   MC_ProgramSpeedRampMotor1_F(1200.0f, 1000U);
+
+
+
+
+  /* Disable all overcurrent break sources for testing - USE CURRENT-LIMITED SUPPLY */
+//  CLEAR_BIT(TIM1->AF1, TIM1_AF1_BKINE);                                        /* nFAULT */
+//  CLEAR_BIT(TIM1->AF1, TIM1_AF1_BKCMP1E | TIM1_AF1_BKCMP2E | TIM1_AF1_BKCMP4E); /* comparators */
+//
+//  //CLOSED LOOP CODE
+//   MCI_SetSpeedMode(pMCI[M1]);
+//   MC_ProgramSpeedRampMotor1_F(0.0f, 0U);
+//   (void)MC_StartMotor1();
+//
+//   HAL_Delay(1000U);
+//   MC_ProgramSpeedRampMotor1_F(100.0f, 3000U);
+//
+//   HAL_Delay(2000U);
+//   MC_ProgramSpeedRampMotor1_F(-100.0f, 3000U);
+//
+//   HAL_Delay(2000U);
+//   MC_ProgramSpeedRampMotor1_F(-1000.0f, 3000U);
+
+ //  HAL_Delay(20000U);
+  // MC_StopMotor1();
+
 
   Interface_Init();
   Interface_Loop();
@@ -162,6 +209,8 @@ int main(void)
   while (1)
   {
     /* USER CODE END WHILE */
+
+    Interface_Poll();
 
     /* USER CODE BEGIN 3 */
   }
@@ -603,18 +652,18 @@ static void MX_FDCAN1_Init(void)
   hfdcan1.Init.ClockDivider = FDCAN_CLOCK_DIV1;
   hfdcan1.Init.FrameFormat = FDCAN_FRAME_CLASSIC;
   hfdcan1.Init.Mode = FDCAN_MODE_NORMAL;
-  hfdcan1.Init.AutoRetransmission = DISABLE;
+  hfdcan1.Init.AutoRetransmission = ENABLE;
   hfdcan1.Init.TransmitPause = DISABLE;
   hfdcan1.Init.ProtocolException = DISABLE;
-  hfdcan1.Init.NominalPrescaler = 16;
-  hfdcan1.Init.NominalSyncJumpWidth = 1;
-  hfdcan1.Init.NominalTimeSeg1 = 1;
-  hfdcan1.Init.NominalTimeSeg2 = 1;
+  hfdcan1.Init.NominalPrescaler = 10;
+  hfdcan1.Init.NominalSyncJumpWidth = 4;
+  hfdcan1.Init.NominalTimeSeg1 = 12;
+  hfdcan1.Init.NominalTimeSeg2 = 4;
   hfdcan1.Init.DataPrescaler = 1;
   hfdcan1.Init.DataSyncJumpWidth = 1;
   hfdcan1.Init.DataTimeSeg1 = 1;
   hfdcan1.Init.DataTimeSeg2 = 1;
-  hfdcan1.Init.StdFiltersNbr = 0;
+  hfdcan1.Init.StdFiltersNbr = 1;
   hfdcan1.Init.ExtFiltersNbr = 0;
   hfdcan1.Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
   if (HAL_FDCAN_Init(&hfdcan1) != HAL_OK)
@@ -1032,7 +1081,11 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_Init(GD_READY_GPIO_Port, &GPIO_InitStruct);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
-
+  GPIO_InitStruct.Pin = GPIO_PIN_13;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
   /* USER CODE END MX_GPIO_Init_2 */
 }
 

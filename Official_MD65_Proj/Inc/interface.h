@@ -1,21 +1,28 @@
+
+//HEADER FILE FOR CAN INTERFACE...
+
 /**
  ******************************************************************************
  * @file    interface.h
  * @author  UBC Thunderbots
  * @brief   This file contains all definitions and functions prototypes for the
- *          SPI interface module.
+ *          CAN interface module.
  ******************************************************************************
  */
 
-#ifndef __INTERFACE_H
-#define __INTERFACE_H
 
-#define MESSAGE_SIZE 10
+#ifndef INTERFACE_H
+#define INTERFACE_H
 
-#define MESSAGE_DELIMITER_0 0xAA
-#define MESSAGE_DELIMITER_1 0xBB
-#define MESSAGE_DELIMITER_2 0xCC
+#include "main.h"
 
+//DEFINES FOR CAN IDing
+#define MD_ID 				1
+#define CAN_RX_ID 			(0x100 + MD_ID)
+#define CAN_TX_ID 			(0x200 + MD_ID)
+#define MSG_DATA_LENGTH 	8
+
+//OPCODES
 typedef enum {
   NO_OP                        = 0x00,
   SET_TARGET_SPEED             = 0x01,
@@ -24,6 +31,9 @@ typedef enum {
   SET_PID_TORQUE_KP_KI         = 0x04,
   SET_PID_FLUX_KP_KI           = 0x05,
   SET_PID_SPEED_KP_KI          = 0x06,
+  //feed forward not inclueded yet.
+  //SET_SPEED_FEED_FORWARD_KA_KV = 0x07,
+  //SET_SPEED_FEED_FORWARD_KS    = 0x08,
 } Opcode_t;
 
 typedef enum {
@@ -40,6 +50,7 @@ typedef enum {
  * For documentation on fault codes, visit ST MC SDK v6.2.0 documentation page
  * /group___m_c___type.html#fault_codes
  */
+//FAULT CODES THAT ARE READ FROM MD HAL
 typedef enum {
   NO_FAULT     = 0x0000,
   DURATION     = 0x0001,
@@ -56,6 +67,6 @@ typedef enum {
 } FaultCode_t;
 
 void Interface_Init(void);
-void Interface_Loop(void);
+void Interface_Poll(void); //renamed to Interface_Poll because we are just doing a polling version.
 
 #endif /* __INTERFACE_H */
