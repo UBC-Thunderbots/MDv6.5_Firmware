@@ -156,13 +156,15 @@ int main(void)
 
   //initzation interafce1
   Interface_Init();
-  HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13);
-  HAL_Delay(1000);
-  HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13);
-  HAL_Delay(1000);
+
+  //  Debug LED Blink 
+  // HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13);
+  // HAL_Delay(1000);
+  // HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13);
+  // HAL_Delay(1000);
 
 
-  //OPEN LOOP CODE
+  //Debug OPEN LOOP CODE
 
 //  qd_f_t open_loop_current = {
 //     .q = 0.0f,
@@ -187,24 +189,16 @@ int main(void)
   /* Disable all overcurrent break sources for testing - USE CURRENT-LIMITED SUPPLY */
 //  CLEAR_BIT(TIM1->AF1, TIM1_AF1_BKINE);                                        /* nFAULT */
 //  CLEAR_BIT(TIM1->AF1, TIM1_AF1_BKCMP1E | TIM1_AF1_BKCMP2E | TIM1_AF1_BKCMP4E); /* comparators */
-//
-//  //CLOSED LOOP CODE
-  MCI_SetSpeedMode(pMCI[M1]);
-  MC_ProgramSpeedRampMotor1_F(0.0f, 0U);
-  (void)MC_StartMotor1();
 
-  HAL_Delay(1000U);
-  MC_ProgramSpeedRampMotor1_F(1000.0f, 3000U);
-  HAL_Delay(4000U);
-//
-//   HAL_Delay(2000U);
-//   MC_ProgramSpeedRampMotor1_F(-100.0f, 3000U);
-//
-//   HAL_Delay(2000U);
-//   MC_ProgramSpeedRampMotor1_F(-1000.0f, 3000U);
-//
-//   HAL_Delay(20000U);
-  MC_StopMotor1();
+//Debug CLOSED LOOP CODE
+  // MCI_SetSpeedMode(pMCI[M1]);
+  // MC_ProgramSpeedRampMotor1_F(0.0f, 0U);
+  // (void)MC_StartMotor1();
+
+  // HAL_Delay(1000U);
+  // MC_ProgramSpeedRampMotor1_F(1000.0f, 3000U);
+  // HAL_Delay(4000U);
+  // MC_StopMotor1();
 
 
   /* USER CODE END 2 */
