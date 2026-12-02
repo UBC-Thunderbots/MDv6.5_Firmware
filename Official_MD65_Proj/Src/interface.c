@@ -2,22 +2,18 @@
  ******************************************************************************
  * @file    interface.c
  * @author  UBC Thunderbots
- * @brief   SPI interface for motor control commands and telemetry
+ * @brief   CAN interface for motor control commands and telemetry
  * 
- * This module implements a protocol for controlling the motor over SPI.
+ * This module implements a protocol for controlling the motor over CAN.
  * The master can send commands to set the target speed or torque, configure 
  * parameters, and select the type of telemetry response. The slave (this 
  * firmware) processes the commands and responds with telemetry data.
  *
- * Message layout (10 bytes):
+ * Message layout (8 bytes):
  *
- *  [0]    0xAA  delimiter byte 0
- *  [1]    0xBB  delimiter byte 1
- *  [2]    0xCC  delimiter byte 2
- *  [3]    SEQ   sequence number
- *  [4]    OP    opcode (RX) or response type (TX)
- *  [5..8] DATA  payload (4 bytes)
- *  [9]    CRC   checksum over bytes [0..8]
+ *  [0]    OP    opcode (RX) or response type (TX)
+ *  [1..4] DATA  payload (4 bytes)
+ *  [5..7]       unused
  *
  ******************************************************************************
  */
@@ -26,372 +22,174 @@
 
 #include "stm32g4xx_hal.h"
 #include "motorcontrol.h"
-#include "crc.h"
 
 #include <stdbool.h>
 #include <string.h>
 
 /* External variables --------------------------------------------------------*/
 
-extern SPI_HandleTypeDef hspi1;
-extern DMA_HandleTypeDef hdma_spi1_rx;
-extern DMA_HandleTypeDef hdma_spi1_tx;
+extern FDCAN_HandleTypeDef hfdcan1; 
 
 extern PID_Handle_t PIDSpeedHandle_M1;
 extern PID_Handle_t PIDIqHandle_M1;
 extern PID_Handle_t PIDIdHandle_M1;
 
-/* Protocol buffering -------------------------------------------------------*/
-
-#define RX_STREAM_CAPACITY (MESSAGE_SIZE * 4U)
-#define TX_QUEUE_CAPACITY 4U
-
-static uint8_t rx_stream[RX_STREAM_CAPACITY];
-static size_t rx_stream_length;
-
-static uint8_t tx_queue[TX_QUEUE_CAPACITY][MESSAGE_SIZE];
-static size_t tx_queue_head;
-static size_t tx_queue_tail;
-static size_t tx_queue_count;
-
 /* Private variables ---------------------------------------------------------*/
-
-uint8_t rx_bufs[2][MESSAGE_SIZE];
-uint8_t tx_bufs[2][MESSAGE_SIZE];
-
-volatile bool txrx_half_completed;
-volatile bool txrx_completed;
 
 ResponseType_t response_type;
 
 bool motor_enabled;
 
-uint8_t last_seq_num;
-
 /* Private function prototypes -----------------------------------------------*/
 
-static void ResetProtocolBuffers(void);
-static void AppendRxBytes(const uint8_t *bytes, size_t length);
-static bool PopNextFrame(uint8_t *frame);
-static void QueueTxFrame(const uint8_t *frame);
-static bool DequeueTxFrame(uint8_t *frame);
-static void PopulateTxHeader(uint8_t *tx, uint8_t seq, ResponseType_t type);
-static void PopulateTx_ResponseForCurrentType(uint8_t *tx, uint8_t seq);
-static void ProcessSpiFrame(const uint8_t *rx);
-static void HandleCompletedDmaHalf(uint8_t half_index);
+void ProcessCommand(const uint8_t *rx);
+void SendResponse(void);
 
-void ProcessRx_SetTargetSpeed(const uint8_t *rx);
-void ProcessRx_SetTargetTorque(const uint8_t *rx);
-void ProcessRx_SetResponseType(const uint8_t *rx);
-void ProcessRx_SetPidTorqueKpKi(const uint8_t *rx);
-void ProcessRx_SetPidFluxKpKi(const uint8_t *rx);
-void ProcessRx_SetPidSpeedKpKi(const uint8_t *rx);
+void ProcessCommand_SetTargetSpeed(const uint8_t *rx);
+void ProcessCommand_SetTargetTorque(const uint8_t *rx);
+void ProcessCommand_SetResponseType(const uint8_t *rx);
+void ProcessCommand_SetPidTorqueKpKi(const uint8_t *rx);
+void ProcessCommand_SetPidFluxKpKi(const uint8_t *rx);
+void ProcessCommand_SetPidSpeedKpKi(const uint8_t *rx);
 
-void PopulateTx_ResponseSpeedAndFaults(uint8_t *tx, uint8_t seq);
-void PopulateTx_ResponseIqAndId(uint8_t *tx, uint8_t seq);
-void PopulateTx_ResponseVqAndVd(uint8_t *tx, uint8_t seq);
-void PopulateTx_ResponsePhaseCurrentAndVoltage(uint8_t *tx, uint8_t seq);
-void PopulateTx_ResponseIqAndIqRef(uint8_t *tx, uint8_t seq);
-void PopulateTx_ResponseIdAndIdRef(uint8_t *tx, uint8_t seq);
-void PopulateTx_ResponseSpeedAndSpeedRef(uint8_t *tx, uint8_t seq);
-void PopulateTx_ResponseMotorStatus(uint8_t *tx, uint8_t seq);
+void WriteResponse_ResponseSpeedAndFaults(uint8_t *tx);
+void WriteResponse_ResponseIqAndId(uint8_t *tx);
+void WriteResponse_ResponseVqAndVd(uint8_t *tx);
+void WriteResponse_ResponsePhaseCurrentAndVoltage(uint8_t *tx);
+void WriteResponse_ResponseIqAndIqRef(uint8_t *tx);
+void WriteResponse_ResponseIdAndIdRef(uint8_t *tx);
+void WriteResponse_ResponseSpeedAndSpeedRef(uint8_t *tx);
+void WriteResponse_ResponseMotorStatus(uint8_t *tx);
 
 void SetMotorEnabled(bool enabled);
 
+void JumpToBootloader(void);
+
 /* Function implementations --------------------------------------------------*/
 
-/**
- * Initializes the SPI interface module.
- */
 void Interface_Init(void)
 {
-  ResetProtocolBuffers();
+  FDCAN_FilterTypeDef can_filter;
+  can_filter.IdType = FDCAN_STANDARD_ID;
+  can_filter.FilterType = FDCAN_FILTER_DUAL;
+  can_filter.FilterConfig = FDCAN_FILTER_TO_RXFIFO0;
 
-  memset(rx_bufs, 0, sizeof(rx_bufs));
-  memset(tx_bufs, 0, sizeof(tx_bufs));
+  can_filter.FilterIndex = 0;
+  can_filter.FilterID1 = CAN_RX_ID;
+  can_filter.FilterID2 = CAN_RX_ID;
+  HAL_FDCAN_ConfigFilter(&hfdcan1, &can_filter);
 
-  txrx_half_completed = false;
-  txrx_completed = false;
-
+  can_filter.FilterIndex = 1;
+  can_filter.FilterID1 = CAN_REBOOT_ID;
+  can_filter.FilterID2 = CAN_REBOOT_ID;
+  HAL_FDCAN_ConfigFilter(&hfdcan1, &can_filter);
+  
+  // Ignore CAN frames that do not match any configured filter
+  HAL_FDCAN_ConfigGlobalFilter(&hfdcan1, FDCAN_REJECT, FDCAN_REJECT, FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE);
+  
+  HAL_FDCAN_Start(&hfdcan1);
+  
   response_type = SPEED_AND_FAULTS;
-
   motor_enabled = false;
-
-  last_seq_num = 0;
-
-  PopulateTx_ResponseForCurrentType(tx_bufs[0], 0);
-  PopulateTx_ResponseForCurrentType(tx_bufs[1], 0);
 }
 
-/**
- * Main loop for the SPI interface module. 
- * Continuously waits for SPI transactions to complete and processes them.
- */
-void Interface_Loop(void)
+void Interface_Poll(void)
 {
-  HAL_SPI_TransmitReceive_DMA(&hspi1, (uint8_t *)tx_bufs, (uint8_t *)rx_bufs, MESSAGE_SIZE * 2);
-
-  while (1) 
-  {		
-    if (txrx_half_completed) 
+  FDCAN_RxHeaderTypeDef rx_header;
+  uint8_t rx_data[MESSAGE_SIZE] = {0};
+  
+  if (HAL_FDCAN_GetRxFifoFillLevel(&hfdcan1, FDCAN_RX_FIFO0) > 0) 
+  {
+    HAL_FDCAN_GetRxMessage(&hfdcan1, FDCAN_RX_FIFO0, &rx_header, rx_data);
+    
+    if (rx_header.Identifier == CAN_REBOOT_ID)
     {
-      HandleCompletedDmaHalf(0);
-      txrx_half_completed = false;
+      JumpToBootloader();
+      return;
     }
-    if (txrx_completed) 
-    {
-      HandleCompletedDmaHalf(1);
-      txrx_completed = false;
-    }
+    
+    ProcessCommand(rx_data);
+    SendResponse();
   }
-}
+} 
 
-/**
- * Resets the protocol stream and response queue.
- */
-static void ResetProtocolBuffers(void)
+void ProcessCommand(const uint8_t *rx)
 {
-  memset(rx_stream, 0, sizeof(rx_stream));
-  rx_stream_length = 0;
-
-  memset(tx_queue, 0, sizeof(tx_queue));
-  tx_queue_head = 0;
-  tx_queue_tail = 0;
-  tx_queue_count = 0;
-}
-
-/**
- * Appends the given bytes to the sliding receive window.
- */
-static void AppendRxBytes(const uint8_t *bytes, size_t length)
-{
-  if (length > RX_STREAM_CAPACITY)
-  {
-    bytes += length - RX_STREAM_CAPACITY;
-    length = RX_STREAM_CAPACITY;
-  }
-
-  if (rx_stream_length + length > RX_STREAM_CAPACITY)
-  {
-    const size_t bytes_to_discard = rx_stream_length + length - RX_STREAM_CAPACITY;
-    memmove(rx_stream, rx_stream + bytes_to_discard, rx_stream_length - bytes_to_discard);
-    rx_stream_length -= bytes_to_discard;
-  }
-
-  memcpy(rx_stream + rx_stream_length, bytes, length);
-  rx_stream_length += length;
-}
-
-/**
- * Extracts the next valid SPI frame from the sliding receive window.
- */
-static bool PopNextFrame(uint8_t *frame)
-{
-  while (rx_stream_length >= MESSAGE_SIZE)
-  {
-    /* Search for the first byte of the delimiter sequence */
-    const uint8_t *candidate = memchr(rx_stream, MESSAGE_DELIMITER_0, rx_stream_length);
-
-    if (candidate == NULL)
-    {
-      rx_stream_length = 0;
-      return false;
-    }
-
-    /* Discard any bytes before the candidate */
-    const size_t offset = (size_t)(candidate - rx_stream);
-    if (offset > 0)
-    {
-      memmove(rx_stream, candidate, rx_stream_length - offset);
-      rx_stream_length -= offset;
-      continue;
-    }
-
-    if (rx_stream_length < MESSAGE_SIZE)
-    {
-      return false;
-    }
-
-    /* Delimiter sequence check */
-    if (rx_stream[1] != MESSAGE_DELIMITER_1 || rx_stream[2] != MESSAGE_DELIMITER_2)
-    {
-      memmove(rx_stream, rx_stream + 1, rx_stream_length - 1);
-      rx_stream_length--;
-      continue;
-    }
-
-    /* CRC integrity check */
-    if (rx_stream[MESSAGE_SIZE - 1] == CrcGenerateChecksum(rx_stream, MESSAGE_SIZE - 1))
-    {
-      memcpy(frame, rx_stream, MESSAGE_SIZE);
-      memmove(rx_stream, rx_stream + MESSAGE_SIZE, rx_stream_length - MESSAGE_SIZE);
-      rx_stream_length -= MESSAGE_SIZE;
-      return true;
-    }
-
-    /* CRC mismatch; this delimiter position is spurious, advance by one */
-    memmove(rx_stream, rx_stream + 1, rx_stream_length - 1);
-    rx_stream_length--;
-  }
-
-  return false;
-}
-
-/**
- * Stores a response frame so it can be loaded into the next available TX DMA half.
- */
-static void QueueTxFrame(const uint8_t *frame)
-{
-  memcpy(tx_queue[tx_queue_head], frame, MESSAGE_SIZE);
-  tx_queue_head = (tx_queue_head + 1U) % TX_QUEUE_CAPACITY;
-
-  if (tx_queue_count == TX_QUEUE_CAPACITY)
-  {
-    tx_queue_tail = (tx_queue_tail + 1U) % TX_QUEUE_CAPACITY;
-  }
-  else
-  {
-    tx_queue_count++;
-  }
-}
-
-/**
- * Retrieves the oldest queued response frame.
- */
-static bool DequeueTxFrame(uint8_t *frame)
-{
-  if (tx_queue_count == 0U)
-  {
-    return false;
-  }
-
-  memcpy(frame, tx_queue[tx_queue_tail], MESSAGE_SIZE);
-  tx_queue_tail = (tx_queue_tail + 1U) % TX_QUEUE_CAPACITY;
-  tx_queue_count--;
-  return true;
-}
-
-/**
- * Populates the common prefix for a transmit frame.
- */
-static void PopulateTxHeader(uint8_t *tx, uint8_t seq, ResponseType_t type)
-{
-  memset(tx, 0, MESSAGE_SIZE);
-  tx[0] = MESSAGE_DELIMITER_0;
-  tx[1] = MESSAGE_DELIMITER_1;
-  tx[2] = MESSAGE_DELIMITER_2;
-  tx[3] = seq;
-  tx[4] = (uint8_t)type;
-}
-
-/**
- * Populates a response frame using the currently selected response type.
- */
-static void PopulateTx_ResponseForCurrentType(uint8_t *tx, uint8_t seq)
-{
-  switch (response_type)
-  {
-    case SPEED_AND_FAULTS:
-      PopulateTx_ResponseSpeedAndFaults(tx, seq);
-      break;
-    case IQ_AND_ID:
-      PopulateTx_ResponseIqAndId(tx, seq);
-      break;
-    case VQ_AND_VD:
-      PopulateTx_ResponseVqAndVd(tx, seq);
-      break;
-    case PHASE_CURRENT_AND_VOLTAGE:
-      PopulateTx_ResponsePhaseCurrentAndVoltage(tx, seq);
-      break;
-    case IQ_AND_IQ_REF:
-      PopulateTx_ResponseIqAndIqRef(tx, seq);
-      break;
-    case ID_AND_ID_REF:
-      PopulateTx_ResponseIdAndIdRef(tx, seq);
-      break;
-    case SPEED_AND_SPEED_REF:
-      PopulateTx_ResponseSpeedAndSpeedRef(tx, seq);
-      break;
-    case MOTOR_STATE:
-      PopulateTx_ResponseMotorStatus(tx, seq);
-      break;
-  }
-}
-
-/**
- * Processes a complete SPI frame by executing the received command and queuing
- * the matching response frame.
- */
-static void ProcessSpiFrame(const uint8_t *rx)
-{
-  if (rx[0] != MESSAGE_DELIMITER_0 ||
-      rx[1] != MESSAGE_DELIMITER_1 ||
-      rx[2] != MESSAGE_DELIMITER_2)
-  {
-    return;
-  }
-
-  /* Validate sequence number; accept current seq num (resent message) or next seq num */
-  const uint8_t seq = rx[3];
-  const uint8_t expected_same = last_seq_num;
-  const uint8_t expected_next = (uint8_t)(last_seq_num + 1U);
-  if (seq != expected_same && seq != expected_next)
-  {
-    return;
-  }
-  last_seq_num = seq;
-
-  switch ((Opcode_t)rx[4])
+  switch ((Opcode_t)rx[0])
   {
     case NO_OP:
       break;
     case SET_TARGET_SPEED:
-      ProcessRx_SetTargetSpeed(rx);
+      ProcessCommand_SetTargetSpeed(rx);
       break;
     case SET_TARGET_TORQUE:
-      ProcessRx_SetTargetTorque(rx);
+      ProcessCommand_SetTargetTorque(rx);
       break;
     case SET_RESPONSE_TYPE:
-      ProcessRx_SetResponseType(rx);
+      ProcessCommand_SetResponseType(rx);
       break;
     case SET_PID_TORQUE_KP_KI:
-      ProcessRx_SetPidTorqueKpKi(rx);
+      ProcessCommand_SetPidTorqueKpKi(rx);
       break;
     case SET_PID_FLUX_KP_KI:
-      ProcessRx_SetPidFluxKpKi(rx);
+      ProcessCommand_SetPidFluxKpKi(rx);
       break;
     case SET_PID_SPEED_KP_KI:
-      ProcessRx_SetPidSpeedKpKi(rx);
+      ProcessCommand_SetPidSpeedKpKi(rx);
       break;
   }
-
-  uint8_t tx[MESSAGE_SIZE];
-  PopulateTx_ResponseForCurrentType(tx, seq);
-  QueueTxFrame(tx);
 }
 
-/**
- * Handles one completed DMA half-buffer by parsing any valid frames found in
- * the incoming byte stream and loading the next TX frame into the completed half.
- */
-static void HandleCompletedDmaHalf(uint8_t half_index)
+void SendResponse(void)
 {
-  AppendRxBytes(rx_bufs[half_index], MESSAGE_SIZE);
-
-  uint8_t frame[MESSAGE_SIZE];
-  while (PopNextFrame(frame))
+  uint8_t tx_data[MESSAGE_SIZE] = {0};
+  
+  tx_data[0] = (uint8_t)response_type;
+  
+  switch (response_type)
   {
-    ProcessSpiFrame(frame);
+    case SPEED_AND_FAULTS:
+      WriteResponse_ResponseSpeedAndFaults(tx_data);
+      break;
+    case IQ_AND_ID:
+      WriteResponse_ResponseIqAndId(tx_data);
+      break;
+    case VQ_AND_VD:
+      WriteResponse_ResponseVqAndVd(tx_data);
+      break;
+    case PHASE_CURRENT_AND_VOLTAGE:
+      WriteResponse_ResponsePhaseCurrentAndVoltage(tx_data);
+      break;
+    case IQ_AND_IQ_REF:
+      WriteResponse_ResponseIqAndIqRef(tx_data);
+      break;
+    case ID_AND_ID_REF:
+      WriteResponse_ResponseIdAndIdRef(tx_data);
+      break;
+    case SPEED_AND_SPEED_REF:
+      WriteResponse_ResponseSpeedAndSpeedRef(tx_data);
+      break;
+    case MOTOR_STATE:
+      WriteResponse_ResponseMotorStatus(tx_data);
+      break;
   }
+  
+  FDCAN_TxHeaderTypeDef tx_header;
+  tx_header.Identifier = CAN_TX_ID;
+  tx_header.IdType = FDCAN_STANDARD_ID;
+  tx_header.TxFrameType = FDCAN_DATA_FRAME;
+  tx_header.DataLength = FDCAN_DLC_BYTES_8;
+  tx_header.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+  tx_header.BitRateSwitch = FDCAN_BRS_OFF;
+  tx_header.FDFormat = FDCAN_CLASSIC_CAN;
+  tx_header.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+  tx_header.MessageMarker = 0;
 
-  if (!DequeueTxFrame(tx_bufs[half_index]))
-  {
-    PopulateTx_ResponseForCurrentType(tx_bufs[half_index], 0);
-  }
+  HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &tx_header, tx_data);
 }
 
 /**
- * Processes the received SPI frame to update the target speed for 
+ * Processes the received command to update the target speed for 
  * the motor and start/stop the motor based on the enable flag.
  *
  *  +--------+---------------+-------+
@@ -399,15 +197,15 @@ static void HandleCompletedDmaHalf(uint8_t half_index)
  *  +--------+---------------+-------+
  *      1        2       3       4    
  */
-void ProcessRx_SetTargetSpeed(const uint8_t *rx)
+void ProcessCommand_SetTargetSpeed(const uint8_t *rx)
 {
-  const int16_t motor_target_speed = (int16_t)(((uint16_t)rx[6] << 8) | rx[7]);
+  const int16_t motor_target_speed = (int16_t)(((uint16_t)rx[2] << 8) | rx[3]);
   MC_ProgramSpeedRampMotor1_F((float)motor_target_speed, 0);
-  SetMotorEnabled(rx[5] != 0);
+  SetMotorEnabled(rx[1] != 0);
 }
 
 /**
- * Processes the received SPI frame to update the target torque for
+ * Processes the received command to update the target torque for
  * the motor and start/stop the motor based on the enable flag.
  *
  *  +--------+---------------+-------+
@@ -415,15 +213,15 @@ void ProcessRx_SetTargetSpeed(const uint8_t *rx)
  *  +--------+---------------+-------+
  *      1        2       3       4    
  */
-void ProcessRx_SetTargetTorque(const uint8_t *rx)
+void ProcessCommand_SetTargetTorque(const uint8_t *rx)
 {
-  const int16_t motor_target_torque = (int16_t)(((uint16_t)rx[6] << 8) | rx[7]);
+  const int16_t motor_target_torque = (int16_t)(((uint16_t)rx[2] << 8) | rx[3]);
   MC_ProgramTorqueRampMotor1(motor_target_torque, 0);
-  SetMotorEnabled(rx[5] != 0);
+  SetMotorEnabled(rx[1] != 0);
 }
 
 /**
- * Processes the received SPI frame to update the type of response
+ * Processes the received command to update the type of response
  * that will be sent back to the master in subsequent transactions.
  *
  *  +--------+-----------------------+
@@ -431,13 +229,13 @@ void ProcessRx_SetTargetTorque(const uint8_t *rx)
  *  +--------+-----------------------+
  *      1         2      3      4     
  */
-void ProcessRx_SetResponseType(const uint8_t *rx)
+void ProcessCommand_SetResponseType(const uint8_t *rx)
 {
-  response_type = (ResponseType_t)rx[5];
+  response_type = (ResponseType_t)rx[1];
 }
 
 /**
- * Processes the received SPI frame to update the Kp and Ki
+ * Processes the received command to update the Kp and Ki
  * parameters for the torque (Iq) PID controller.
  *
  *  +----------------+---------------+
@@ -445,17 +243,17 @@ void ProcessRx_SetResponseType(const uint8_t *rx)
  *  +----------------+---------------+
  *      1       2        3       4    
  */
-void ProcessRx_SetPidTorqueKpKi(const uint8_t *rx)
+void ProcessCommand_SetPidTorqueKpKi(const uint8_t *rx)
 {
-  const int16_t kp = (int16_t)(((uint16_t)rx[5] << 8) | rx[6]);
-  const int16_t ki = (int16_t)(((uint16_t)rx[7] << 8) | rx[8]);
+  const int16_t kp = (int16_t)(((uint16_t)rx[1] << 8) | rx[2]);
+  const int16_t ki = (int16_t)(((uint16_t)rx[3] << 8) | rx[4]);
 
   PID_SetKP(&PIDIqHandle_M1, kp);
   PID_SetKI(&PIDIqHandle_M1, ki);
 }
 
 /**
- * Processes the received SPI frame to update the Kp and Ki
+ * Processes the received command to update the Kp and Ki
  * parameters for the flux (Id) PID controller.
  *
  *  +----------------+---------------+
@@ -463,17 +261,17 @@ void ProcessRx_SetPidTorqueKpKi(const uint8_t *rx)
  *  +----------------+---------------+
  *      1       2        3       4    
  */
-void ProcessRx_SetPidFluxKpKi(const uint8_t *rx)
+void ProcessCommand_SetPidFluxKpKi(const uint8_t *rx)
 {
-  const int16_t kp = (int16_t)(((uint16_t)rx[5] << 8) | rx[6]);
-  const int16_t ki = (int16_t)(((uint16_t)rx[7] << 8) | rx[8]);
+  const int16_t kp = (int16_t)(((uint16_t)rx[1] << 8) | rx[2]);
+  const int16_t ki = (int16_t)(((uint16_t)rx[3] << 8) | rx[4]);
 
   PID_SetKP(&PIDIdHandle_M1, kp);
   PID_SetKI(&PIDIdHandle_M1, ki);
 }
 
 /**
- * Processes the received SPI frame to update the Kp and Ki
+ * Processes the received command to update the Kp and Ki
  * parameters for the speed PID controller.
  *
  *  +----------------+---------------+
@@ -481,17 +279,17 @@ void ProcessRx_SetPidFluxKpKi(const uint8_t *rx)
  *  +----------------+---------------+
  *      1       2        3       4    
  */
-void ProcessRx_SetPidSpeedKpKi(const uint8_t *rx)
+void ProcessCommand_SetPidSpeedKpKi(const uint8_t *rx)
 {
-  const int16_t kp = (int16_t)(((uint16_t)rx[5] << 8) | rx[6]);
-  const int16_t ki = (int16_t)(((uint16_t)rx[7] << 8) | rx[8]);
+  const int16_t kp = (int16_t)(((uint16_t)rx[1] << 8) | rx[2]);
+  const int16_t ki = (int16_t)(((uint16_t)rx[3] << 8) | rx[4]);
 
   PID_SetKP(&PIDSpeedHandle_M1, kp);
   PID_SetKI(&PIDSpeedHandle_M1, ki);
 }
 
 /**
- * Populates the TX buffer with fields corresponding to the
+ * Populates the response buffer with fields corresponding to the
  * current measured speed and motor faults.
  *
  *  +---------------+----------------+
@@ -499,21 +297,19 @@ void ProcessRx_SetPidSpeedKpKi(const uint8_t *rx)
  *  +---------------+----------------+
  *      1       2        3      4     
  */
-void PopulateTx_ResponseSpeedAndFaults(uint8_t *tx, uint8_t seq)
+void WriteResponse_ResponseSpeedAndFaults(uint8_t *tx)
 {
   const int16_t motor_current_speed = (int16_t)MC_GetAverageMecSpeedMotor1_F();
   const int16_t motor_faults = MC_GetOccurredFaultsMotor1();
 
-  PopulateTxHeader(tx, seq, SPEED_AND_FAULTS);
-  tx[5] = (uint8_t)((motor_current_speed >> 8) & 0xFF);
-  tx[6] = (uint8_t)(motor_current_speed & 0xFF);
-  tx[7] = (uint8_t)((motor_faults >> 8) & 0xFF);
-  tx[8] = (uint8_t)(motor_faults & 0xFF);
-  tx[9] = CrcGenerateChecksum(tx, MESSAGE_SIZE - 1);
+  tx[1] = (uint8_t)((motor_current_speed >> 8) & 0xFF);
+  tx[2] = (uint8_t)(motor_current_speed & 0xFF);
+  tx[3] = (uint8_t)((motor_faults >> 8) & 0xFF);
+  tx[4] = (uint8_t)(motor_faults & 0xFF);
 }
 
 /**
- * Populates the TX buffer with fields corresponding to the
+ * Populates the response buffer with fields corresponding to the
  * current Iq and Id values for the motor.
  *
  *  +---------------+----------------+
@@ -521,20 +317,18 @@ void PopulateTx_ResponseSpeedAndFaults(uint8_t *tx, uint8_t seq)
  *  +---------------+----------------+
  *      1       2        3      4     
  */
-void PopulateTx_ResponseIqAndId(uint8_t *tx, uint8_t seq)
+void WriteResponse_ResponseIqAndId(uint8_t *tx)
 {
   const qd_t motor_iqd = MC_GetIqdMotor1();
 
-  PopulateTxHeader(tx, seq, IQ_AND_ID);
-  tx[5] = (uint8_t)((motor_iqd.q >> 8) & 0xFF);
-  tx[6] = (uint8_t)(motor_iqd.q & 0xFF);
-  tx[7] = (uint8_t)((motor_iqd.d >> 8) & 0xFF);
-  tx[8] = (uint8_t)(motor_iqd.d & 0xFF);
-  tx[9] = CrcGenerateChecksum(tx, MESSAGE_SIZE - 1);
+  tx[1] = (uint8_t)((motor_iqd.q >> 8) & 0xFF);
+  tx[2] = (uint8_t)(motor_iqd.q & 0xFF);
+  tx[3] = (uint8_t)((motor_iqd.d >> 8) & 0xFF);
+  tx[4] = (uint8_t)(motor_iqd.d & 0xFF);
 }
 
 /**
- * Populates the TX buffer with fields corresponding to the
+ * Populates the response buffer with fields corresponding to the
  * current Vq and Vd values for the motor.
  *
  *  +---------------+----------------+
@@ -542,20 +336,18 @@ void PopulateTx_ResponseIqAndId(uint8_t *tx, uint8_t seq)
  *  +---------------+----------------+
  *      1       2        3      4     
  */
-void PopulateTx_ResponseVqAndVd(uint8_t *tx, uint8_t seq)
+void WriteResponse_ResponseVqAndVd(uint8_t *tx)
 {
   const qd_t motor_vqd = MC_GetVqdMotor1();
 
-  PopulateTxHeader(tx, seq, VQ_AND_VD);
-  tx[5] = (uint8_t)((motor_vqd.q >> 8) & 0xFF);
-  tx[6] = (uint8_t)(motor_vqd.q & 0xFF);
-  tx[7] = (uint8_t)((motor_vqd.d >> 8) & 0xFF);
-  tx[8] = (uint8_t)(motor_vqd.d & 0xFF);
-  tx[9] = CrcGenerateChecksum(tx, MESSAGE_SIZE - 1);
+  tx[1] = (uint8_t)((motor_vqd.q >> 8) & 0xFF);
+  tx[2] = (uint8_t)(motor_vqd.q & 0xFF);
+  tx[3] = (uint8_t)((motor_vqd.d >> 8) & 0xFF);
+  tx[4] = (uint8_t)(motor_vqd.d & 0xFF);
 }
 
 /**
- * Populates the TX buffer with fields corresponding to the
+ * Populates the response buffer with fields corresponding to the
  * phase current and voltage amplitudes for the motor.
  *
  *  +---------------+----------------+
@@ -563,21 +355,19 @@ void PopulateTx_ResponseVqAndVd(uint8_t *tx, uint8_t seq)
  *  +---------------+----------------+
  *      1       2        3      4     
  */
-void PopulateTx_ResponsePhaseCurrentAndVoltage(uint8_t *tx, uint8_t seq)
+void WriteResponse_ResponsePhaseCurrentAndVoltage(uint8_t *tx)
 {
   const int16_t motor_phase_current = MC_GetPhaseCurrentAmplitudeMotor1();
   const int16_t motor_phase_voltage = MC_GetPhaseVoltageAmplitudeMotor1();
 
-  PopulateTxHeader(tx, seq, PHASE_CURRENT_AND_VOLTAGE);
-  tx[5] = (uint8_t)((motor_phase_current >> 8) & 0xFF);
-  tx[6] = (uint8_t)(motor_phase_current & 0xFF);
-  tx[7] = (uint8_t)((motor_phase_voltage >> 8) & 0xFF);
-  tx[8] = (uint8_t)(motor_phase_voltage & 0xFF);
-  tx[9] = CrcGenerateChecksum(tx, MESSAGE_SIZE - 1);
+  tx[1] = (uint8_t)((motor_phase_current >> 8) & 0xFF);
+  tx[2] = (uint8_t)(motor_phase_current & 0xFF);
+  tx[3] = (uint8_t)((motor_phase_voltage >> 8) & 0xFF);
+  tx[4] = (uint8_t)(motor_phase_voltage & 0xFF);
 }
 
 /**
- * Populates the TX buffer with fields corresponding to the
+ * Populates the response buffer with fields corresponding to the
  * current Iq and reference Iq values for the motor.
  *
  *  +---------------+----------------+
@@ -585,21 +375,19 @@ void PopulateTx_ResponsePhaseCurrentAndVoltage(uint8_t *tx, uint8_t seq)
  *  +---------------+----------------+
  *      1       2        3      4     
  */
-void PopulateTx_ResponseIqAndIqRef(uint8_t *tx, uint8_t seq)
+void WriteResponse_ResponseIqAndIqRef(uint8_t *tx)
 {
   const qd_t motor_iqd = MC_GetIqdMotor1();
   const qd_t motor_iqd_ref = MC_GetIqdrefMotor1();
 
-  PopulateTxHeader(tx, seq, IQ_AND_IQ_REF);
-  tx[5] = (uint8_t)((motor_iqd.q >> 8) & 0xFF);
-  tx[6] = (uint8_t)(motor_iqd.q & 0xFF);
-  tx[7] = (uint8_t)((motor_iqd_ref.q >> 8) & 0xFF);
-  tx[8] = (uint8_t)(motor_iqd_ref.q & 0xFF);
-  tx[9] = CrcGenerateChecksum(tx, MESSAGE_SIZE - 1);
+  tx[1] = (uint8_t)((motor_iqd.q >> 8) & 0xFF);
+  tx[2] = (uint8_t)(motor_iqd.q & 0xFF);
+  tx[3] = (uint8_t)((motor_iqd_ref.q >> 8) & 0xFF);
+  tx[4] = (uint8_t)(motor_iqd_ref.q & 0xFF);
 }
 
 /**
- * Populates the TX buffer with fields corresponding to the
+ * Populates the response buffer with fields corresponding to the
  * current Id and reference Id values for the motor.
  *
  *  +---------------+----------------+
@@ -607,21 +395,19 @@ void PopulateTx_ResponseIqAndIqRef(uint8_t *tx, uint8_t seq)
  *  +---------------+----------------+
  *      1       2        3      4     
  */
-void PopulateTx_ResponseIdAndIdRef(uint8_t *tx, uint8_t seq)
+void WriteResponse_ResponseIdAndIdRef(uint8_t *tx)
 {
   const qd_t motor_iqd = MC_GetIqdMotor1();
   const qd_t motor_iqd_ref = MC_GetIqdrefMotor1();
 
-  PopulateTxHeader(tx, seq, ID_AND_ID_REF);
-  tx[5] = (uint8_t)((motor_iqd.d >> 8) & 0xFF);
-  tx[6] = (uint8_t)(motor_iqd.d & 0xFF);
-  tx[7] = (uint8_t)((motor_iqd_ref.d >> 8) & 0xFF);
-  tx[8] = (uint8_t)(motor_iqd_ref.d & 0xFF);
-  tx[9] = CrcGenerateChecksum(tx, MESSAGE_SIZE - 1);
+  tx[1] = (uint8_t)((motor_iqd.d >> 8) & 0xFF);
+  tx[2] = (uint8_t)(motor_iqd.d & 0xFF);
+  tx[3] = (uint8_t)((motor_iqd_ref.d >> 8) & 0xFF);
+  tx[4] = (uint8_t)(motor_iqd_ref.d & 0xFF);
 }
 
 /**
- * Populates the TX buffer with fields corresponding to the
+ * Populates the response buffer with fields corresponding to the
  * current measured speed and reference speed in RPM.
  *
  *  +---------------+----------------+
@@ -629,21 +415,19 @@ void PopulateTx_ResponseIdAndIdRef(uint8_t *tx, uint8_t seq)
  *  +---------------+----------------+
  *      1       2        3      4     
  */
-void PopulateTx_ResponseSpeedAndSpeedRef(uint8_t *tx, uint8_t seq)
+void WriteResponse_ResponseSpeedAndSpeedRef(uint8_t *tx)
 {
   const int16_t motor_speed = (int16_t)MC_GetAverageMecSpeedMotor1_F();
   const int16_t motor_speed_ref = (int16_t)MC_GetMecSpeedReferenceMotor1_F();
 
-  PopulateTxHeader(tx, seq, SPEED_AND_SPEED_REF);
-  tx[5] = (uint8_t)((motor_speed >> 8) & 0xFF);
-  tx[6] = (uint8_t)(motor_speed & 0xFF);
-  tx[7] = (uint8_t)((motor_speed_ref >> 8) & 0xFF);
-  tx[8] = (uint8_t)(motor_speed_ref & 0xFF);
-  tx[9] = CrcGenerateChecksum(tx, MESSAGE_SIZE - 1);
+  tx[1] = (uint8_t)((motor_speed >> 8) & 0xFF);
+  tx[2] = (uint8_t)(motor_speed & 0xFF);
+  tx[3] = (uint8_t)((motor_speed_ref >> 8) & 0xFF);
+  tx[4] = (uint8_t)(motor_speed_ref & 0xFF);
 }
 
 /**
- * Populates the TX buffer with fields corresponding to the
+ * Populates the response buffer with fields corresponding to the
  * current motor state and if motor is aligned.
  *
  *  +---------+---------+---------+---------+
@@ -651,16 +435,12 @@ void PopulateTx_ResponseSpeedAndSpeedRef(uint8_t *tx, uint8_t seq)
  *  +---------+---------+---------+---------+
  *       1         2         3         4    
  */
-void PopulateTx_ResponseMotorStatus(uint8_t *tx, uint8_t seq) {
+void WriteResponse_ResponseMotorStatus(uint8_t *tx) {
   const uint8_t motor_state = (uint8_t)MC_GetSTMStateMotor1();
   const uint8_t motor_alignment_done_latch = EAC_IsAligned(&EncAlignCtrlM1);
 
-  PopulateTxHeader(tx, seq, MOTOR_STATE);
-  tx[5] = motor_state;
-  tx[6] = motor_alignment_done_latch;
-  tx[7] = 0;
-  tx[8] = 0;
-  tx[9] = CrcGenerateChecksum(tx, MESSAGE_SIZE - 1);
+  tx[1] = motor_state;
+  tx[2] = motor_alignment_done_latch;
 }
 
 /**
@@ -681,28 +461,10 @@ void SetMotorEnabled(bool enabled)
   motor_enabled = enabled;
 }
 
-/* SPI callback handlers -----------------------------------------------------*/
-
-void HAL_SPI_TxRxHalfCpltCallback(SPI_HandleTypeDef* hspi)
+void JumpToBootloader(void)
 {
-  if (hspi->Instance == SPI1)
-  {
-    txrx_half_completed = true;
-  }
-}
-
-void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef* hspi)
-{
-  if (hspi->Instance == SPI1)
-  {
-    txrx_completed = true;
-  }
-}
-
-void HAL_SPI_ErrorCallback(SPI_HandleTypeDef* hspi)
-{
-  if (hspi->Instance == SPI1)
-  {
-    // Do nothing for now
-  }
+  MC_StopMotor1();
+  HAL_FDCAN_Stop(&hfdcan1);
+  HAL_FDCAN_DeInit(&hfdcan1);
+  NVIC_SystemReset();
 }

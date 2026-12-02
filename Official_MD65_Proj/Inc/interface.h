@@ -3,18 +3,18 @@
  * @file    interface.h
  * @author  UBC Thunderbots
  * @brief   This file contains all definitions and functions prototypes for the
- *          SPI interface module.
+ *          CAN interface module.
  ******************************************************************************
  */
 
 #ifndef __INTERFACE_H
 #define __INTERFACE_H
 
-#define MESSAGE_SIZE 10
-
-#define MESSAGE_DELIMITER_0 0xAA
-#define MESSAGE_DELIMITER_1 0xBB
-#define MESSAGE_DELIMITER_2 0xCC
+#define MD_ID                  1
+#define CAN_RX_ID              (0x100 + MD_ID)
+#define CAN_TX_ID              (0x200 + MD_ID)
+#define CAN_REBOOT_ID          0x7F0
+#define MESSAGE_SIZE           8
 
 typedef enum {
   NO_OP                        = 0x00,
@@ -27,14 +27,14 @@ typedef enum {
 } Opcode_t;
 
 typedef enum {
-  SPEED_AND_FAULTS          = 0x01,
-  IQ_AND_ID                 = 0x02,
-  VQ_AND_VD                 = 0x03,
-  PHASE_CURRENT_AND_VOLTAGE = 0x04,
-  IQ_AND_IQ_REF             = 0x05,
-  ID_AND_ID_REF             = 0x06,
-  SPEED_AND_SPEED_REF       = 0x07,
-  MOTOR_STATE               = 0x08,
+  SPEED_AND_FAULTS             = 0x01,
+  IQ_AND_ID                    = 0x02,
+  VQ_AND_VD                    = 0x03,
+  PHASE_CURRENT_AND_VOLTAGE    = 0x04,
+  IQ_AND_IQ_REF                = 0x05,
+  ID_AND_ID_REF                = 0x06,
+  SPEED_AND_SPEED_REF          = 0x07,
+  MOTOR_STATE                  = 0x08,
 } ResponseType_t;
 
 /**
@@ -57,6 +57,6 @@ typedef enum {
 } FaultCode_t;
 
 void Interface_Init(void);
-void Interface_Loop(void);
+void Interface_Poll(void);
 
 #endif /* __INTERFACE_H */

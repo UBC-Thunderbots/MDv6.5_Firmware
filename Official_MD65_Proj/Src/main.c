@@ -154,13 +154,13 @@ int main(void)
   HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_SET);
 
   Interface_Init();
-  Interface_Loop();
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+    Interface_Poll();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
