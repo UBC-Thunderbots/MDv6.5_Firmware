@@ -94,6 +94,7 @@ void PopulateTx_ResponsePhaseCurrentAndVoltage(uint8_t *tx, uint8_t seq);
 void PopulateTx_ResponseIqAndIqRef(uint8_t *tx, uint8_t seq);
 void PopulateTx_ResponseIdAndIdRef(uint8_t *tx, uint8_t seq);
 void PopulateTx_ResponseSpeedAndSpeedRef(uint8_t *tx, uint8_t seq);
+void PopulateTx_ResponseMotorStatus(uint8_t *tx, uint8_t seq);
 
 void SetMotorEnabled(bool enabled);
 
@@ -310,6 +311,9 @@ static void PopulateTx_ResponseForCurrentType(uint8_t *tx, uint8_t seq)
       break;
     case SPEED_AND_SPEED_REF:
       PopulateTx_ResponseSpeedAndSpeedRef(tx, seq);
+      break;
+    case MOTOR_STATE:
+      PopulateTx_ResponseMotorStatus(tx, seq);
       break;
   }
 }
@@ -635,6 +639,27 @@ void PopulateTx_ResponseSpeedAndSpeedRef(uint8_t *tx, uint8_t seq)
   tx[6] = (uint8_t)(motor_speed & 0xFF);
   tx[7] = (uint8_t)((motor_speed_ref >> 8) & 0xFF);
   tx[8] = (uint8_t)(motor_speed_ref & 0xFF);
+  tx[9] = CrcGenerateChecksum(tx, MESSAGE_SIZE - 1);
+}
+
+/**
+ * Populates the TX buffer with fields corresponding to the
+ * current motor state and if motor is aligned.
+ *
+ *  +---------+---------+---------+---------+
+ *  |  State  | Aligned |         |         |
+ *  +---------+---------+---------+---------+
+ *       1         2         3         4    
+ */
+void PopulateTx_ResponseMotorStatus(uint8_t *tx, uint8_t seq) {
+  const uint8_t motor_state = (uint8_t)MC_GetSTMStateMotor1();
+  const uint8_t motor_alignment_done_latch = EAC_IsAligned(&EncAlignCtrlM1);
+
+  PopulateTxHeader(tx, seq, MOTOR_STATE);
+  tx[5] = motor_state;
+  tx[6] = motor_alignment_done_latch;
+  tx[7] = 0;
+  tx[8] = 0;
   tx[9] = CrcGenerateChecksum(tx, MESSAGE_SIZE - 1);
 }
 
