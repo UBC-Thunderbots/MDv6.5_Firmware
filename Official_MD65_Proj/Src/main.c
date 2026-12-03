@@ -110,7 +110,7 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-  SCB->VTOR = 0x08008000; //vector table. set it to app base address
+  //SCB->VTOR = 0x08008000; //vector table. uncomment when using bootloader
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -164,6 +164,28 @@ int main(void)
 	  HAL_Delay(100);
   }
   HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_RESET);
+
+  /* Disable all overcurrent break sources for testing - USE CURRENT-LIMITED SUPPLY */
+  //  CLEAR_BIT(TIM1->AF1, TIM1_AF1_BKINE);                                        /* nFAULT */
+  //  CLEAR_BIT(TIM1->AF1, TIM1_AF1_BKCMP1E | TIM1_AF1_BKCMP2E | TIM1_AF1_BKCMP4E); /* comparators */
+  //
+    //CLOSED LOOP CODE
+     MCI_SetSpeedMode(pMCI[M1]);
+     MC_ProgramSpeedRampMotor1_F(0.0f, 0U);
+     (void)MC_StartMotor1();
+
+     HAL_Delay(1000U);
+     MC_ProgramSpeedRampMotor1_F(500.0f, 3000U);
+
+     HAL_Delay(2000U);
+     MC_ProgramSpeedRampMotor1_F(-100.0f, 3000U);
+
+     HAL_Delay(2000U);
+     MC_ProgramSpeedRampMotor1_F(-1000.0f, 3000U);
+
+     HAL_Delay(6000U);
+     MC_StopMotor1();
+
 
 
   /* USER CODE END 2 */
