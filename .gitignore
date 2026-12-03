@@ -40,6 +40,9 @@
 
 .cache
 
+MDv6_Bootloader/Debug/
+MDv6_Bootloader/Release/
+
 Official_MD65_Proj/STM32CubeIDE/.settings/
 Official_MD65_Proj/STM32CubeIDE/.metadata/
 Official_MD65_Proj/STM32CubeIDE/Standalone/
@@ -47,7 +50,7 @@ Official_MD65_Proj/STM32CubeIDE/BootloaderApp/
 
 .settings
 
-Official_MD65_Proj/Official_MD65_Proj.log
-Official_MD65_Proj/Official_MD65_Proj.ioc.bak
-Official_MD65_Proj/Official_MD65_Proj.ioc.wb
-Official_MD65_Proj/Official_MD65_Proj.settings
+*.log
+*.ioc.bak
+*.ioc.wb
+*.settings
