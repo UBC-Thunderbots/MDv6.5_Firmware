@@ -1,0 +1,60 @@
+name: Build and Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build bootloader and firmware
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build bootloader (all configurations)
+        uses: xanderhendriks/action-build-stm32cubeide@v17.0
+        with:
+          project-path: MDv6_Bootloader
+          project-target: MDv6_Bootloader
+          stm32cubeide-version: '13.0'
+
+      - name: Build firmware (all configurations)
+        uses: xanderhendriks/action-build-stm32cubeide@v17.0
+        with:
+          project-path: MDv6_Firmware/STM32CubeIDE
+          project-target: MDv6_Firmware
+          stm32cubeide-version: '13.0'
+
+      - name: Upload firmware binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: MDv6_Firmware.bin
+          path: MDv6_Firmware/STM32CubeIDE/BootloaderApp/MDv6_Firmware.bin
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download firmware binary
+        uses: actions/download-artifact@v4
+        with:
+          name: MDv6_Firmware.bin
+          path: dist
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="$(date -u +%Y-%m-%d)-${GITHUB_SHA:0:7}"
+
+          gh release create "${TAG}" dist/MDv6_Firmware.bin \
+            --target "${GITHUB_SHA}" \
+            --title "${TAG}"
