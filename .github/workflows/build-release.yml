@@ -48,13 +48,14 @@ jobs:
           name: MDv6_Firmware.bin
           path: dist
 
-      - name: Publish release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          TAG="$(date -u +%Y-%m-%d)-${GITHUB_SHA:0:7}"
+      - name: Compute release tag
+        id: tag
+        run: echo "tag=$(date -u +%Y-%m-%d)-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
 
-          gh release create "${TAG}" dist/MDv6_Firmware.bin \
-            --target "${GITHUB_SHA}" \
-            --title "${TAG}"
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: ${{ steps.tag.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          files: dist/MDv6_Firmware.bin
