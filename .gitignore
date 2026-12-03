@@ -43,10 +43,10 @@
 MDv6_Bootloader/Debug/
 MDv6_Bootloader/Release/
 
-Official_MD65_Proj/STM32CubeIDE/.settings/
-Official_MD65_Proj/STM32CubeIDE/.metadata/
-Official_MD65_Proj/STM32CubeIDE/Standalone/
-Official_MD65_Proj/STM32CubeIDE/BootloaderApp/
+MDv6_Firmware/STM32CubeIDE/.settings/
+MDv6_Firmware/STM32CubeIDE/.metadata/
+MDv6_Firmware/STM32CubeIDE/Standalone/
+MDv6_Firmware/STM32CubeIDE/BootloaderApp/
 
 .settings
 

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <projectDescription>
-	<name>Official_MD65_Proj</name>
+	<name>MDv6_Firmware</name>
 	<comment></comment>
 	<projects>
 	</projects>
@@ -31,9 +31,9 @@
 	</natures>
 	<linkedResources>
 		<link>
-			<name>Official_MD65_Proj.ioc</name>
+			<name>MDv6_Firmware.ioc</name>
 			<type>1</type>
-			<locationURI>PARENT-1-PROJECT_LOC/Official_MD65_Proj.ioc</locationURI>
+			<locationURI>PARENT-1-PROJECT_LOC/MDv6_Firmware.ioc</locationURI>
 		</link>
 		<link>
 			<name>Application/User/interface.c</name>
