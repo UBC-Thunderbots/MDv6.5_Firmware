@@ -42,8 +42,8 @@
 
 Official_MD65_Proj/STM32CubeIDE/.settings/
 Official_MD65_Proj/STM32CubeIDE/.metadata/
-Official_MD65_Proj/STM32CubeIDE/Debug/
-Official_MD65_Proj/STM32CubeIDE/Release/
+Official_MD65_Proj/STM32CubeIDE/Standalone/
+Official_MD65_Proj/STM32CubeIDE/BootloaderApp/
 
 .settings
 
