@@ -118,10 +118,10 @@ typedef struct
 
 /* MCP_Flag definition */
 #define FLAG_MCP_OVER_STLINK       0U
-#define FLAG_MCP_OVER_UARTA        (1U << 1U)
+#define FLAG_MCP_OVER_UARTA        0U
 #define FLAG_MCP_OVER_UARTB        0U
 
-#define configurationFlag1_M1     (VBUS_SENSING_FLAG)
+#define configurationFlag1_M1     (FEED_FORWARD_FLAG|VBUS_SENSING_FLAG)
 #define configurationFlag2_M1     (DBG_OPEN_LOOP_FLAG|QUASI_SYNC_FLAG)
 
 #define DRIVE_TYPE_M1              0

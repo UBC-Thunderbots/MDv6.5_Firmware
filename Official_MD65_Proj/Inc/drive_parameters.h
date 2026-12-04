@@ -95,7 +95,7 @@
 
 /* Default settings */
 #define DEFAULT_CONTROL_MODE                MCM_SPEED_MODE
-#define DEFAULT_TARGET_SPEED_RPM            1742
+#define DEFAULT_TARGET_SPEED_RPM            0
 #define DEFAULT_TARGET_SPEED_UNIT           (DEFAULT_TARGET_SPEED_RPM*SPEED_UNIT/U_RPM)
 #define DEFAULT_TORQUE_COMPONENT_A          0
 #define DEFAULT_FLUX_COMPONENT_A            0
@@ -145,6 +145,12 @@
 #define ADC_SAMPLING_CYCLES                 (6 + SAMPLING_CYCLE_CORRECTION)
 
 /******************************   ADDITIONAL FEATURES   **********************/
+
+/*  Feed-forward parameters */
+#define FEED_FORWARD_CURRENT_REG_ENABLING ENABLE
+#define M1_CONSTANT1_Q                      30196
+#define M1_CONSTANT1_D                      30196
+#define M1_CONSTANT2_QD                     9273
 
 /*** On the fly start-up ***/
 
