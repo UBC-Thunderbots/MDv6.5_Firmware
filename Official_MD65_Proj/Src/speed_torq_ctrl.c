@@ -462,7 +462,8 @@ __weak int16_t STC_CalcTorqueReference(SpeednTorqCtrl_Handle_t *pHandle)
       {
         const int32_t accel = (int32_t)hTargetSpeed - (int32_t)pHandle->PrevTargetSpeed;
         int32_t ff = (((int32_t)pHandle->FFKv * (int32_t)hTargetSpeed) / (1 << SPEED_FF_KV_DIV_LOG))
-                   + (((int32_t)pHandle->FFKa * accel) / (1 << SPEED_FF_KA_DIV_LOG));
+                   + (((int32_t)pHandle->FFKa * accel) / (1 << SPEED_FF_KA_DIV_LOG))
+                   + (int32_t)pHandle->FFIq;
         if (hTargetSpeed > 0)
         {
           ff += pHandle->FFKs;

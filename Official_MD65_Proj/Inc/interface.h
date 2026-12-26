@@ -26,6 +26,7 @@ typedef enum {
   SET_PID_SPEED_KP_KI          = 0x06,
   SET_SPEED_FEED_FORWARD_KA_KV = 0x07,
   SET_SPEED_FEED_FORWARD_KS    = 0x08,
+  SET_TARGET_SPEED_AND_CURRENT_FEED_FORWARD = 0x09,
 } Opcode_t;
 
 typedef enum {

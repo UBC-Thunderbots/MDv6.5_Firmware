@@ -89,6 +89,7 @@ void ProcessRx_SetPidFluxKpKi(const uint8_t *rx);
 void ProcessRx_SetPidSpeedKpKi(const uint8_t *rx);
 void ProcessRx_SetSpeedFeedForwardKaKv(const uint8_t *rx);
 void ProcessRx_SetSpeedFeedForwardKs(const uint8_t *rx);
+void ProcessRx_SetTargetSpeedAndCurrentFeedForward(const uint8_t *rx);
 
 void PopulateTx_ResponseSpeedAndFaults(uint8_t *tx, uint8_t seq);
 void PopulateTx_ResponseIqAndId(uint8_t *tx, uint8_t seq);
@@ -368,6 +369,9 @@ static void ProcessSpiFrame(const uint8_t *rx)
     case SET_SPEED_FEED_FORWARD_KS:
       ProcessRx_SetSpeedFeedForwardKs(rx);
       break;
+    case SET_TARGET_SPEED_AND_CURRENT_FEED_FORWARD:
+      ProcessRx_SetTargetSpeedAndCurrentFeedForward(rx);
+      break;
   }
 
   uint8_t tx[MESSAGE_SIZE];
@@ -407,8 +411,46 @@ static void HandleCompletedDmaHalf(uint8_t half_index)
 void ProcessRx_SetTargetSpeed(const uint8_t *rx)
 {
   const int16_t motor_target_speed = (int16_t)(((uint16_t)rx[6] << 8) | rx[7]);
+  /* A plain target speed carries no current feedforward */
+  SpeednTorqCtrlM1.FFIq = 0;
   MC_ProgramSpeedRampMotor1_F((float)motor_target_speed, 0);
   SetMotorEnabled(rx[5] != 0);
+}
+
+/**
+ * Processes the received SPI frame to update the target speed for the
+ * motor together with a current feedforward [mA] that is added to the
+ * output of the speed loop, and enables the motor.
+ *
+ *  +----------------+---------------+
+ *  |      Speed     |  FF current   |
+ *  +----------------+---------------+
+ *      1       2        3       4
+ */
+void ProcessRx_SetTargetSpeedAndCurrentFeedForward(const uint8_t *rx)
+{
+  const int16_t motor_target_speed = (int16_t)(((uint16_t)rx[5] << 8) | rx[6]);
+  const int16_t ff_current_ma      = (int16_t)(((uint16_t)rx[7] << 8) | rx[8]);
+
+  /* mA -> Iq digits, clamped on its own */
+  const int32_t ff_max = (int32_t)(DYNAMIC_FF_IQ_MAX_A * CURRENT_CONV_FACTOR);
+  int32_t ff_iq = ((int32_t)ff_current_ma * (int32_t)CURRENT_CONV_FACTOR) / 1000;
+  if (ff_iq > ff_max)
+  {
+    ff_iq = ff_max;
+  }
+  else if (ff_iq < -ff_max)
+  {
+    ff_iq = -ff_max;
+  }
+  else
+  {
+    /* Within limits */
+  }
+
+  SpeednTorqCtrlM1.FFIq = (int16_t)ff_iq;
+  MC_ProgramSpeedRampMotor1_F((float)motor_target_speed, 0);
+  SetMotorEnabled(true);
 }
 
 /**
@@ -423,6 +465,7 @@ void ProcessRx_SetTargetSpeed(const uint8_t *rx)
 void ProcessRx_SetTargetTorque(const uint8_t *rx)
 {
   const int16_t motor_target_torque = (int16_t)(((uint16_t)rx[6] << 8) | rx[7]);
+  SpeednTorqCtrlM1.FFIq = 0;
   MC_ProgramTorqueRampMotor1(motor_target_torque, 0);
   SetMotorEnabled(rx[5] != 0);
 }

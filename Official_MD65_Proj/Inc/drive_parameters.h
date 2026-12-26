@@ -99,6 +99,13 @@
 #define SPEED_FF_KV_DIV_LOG                 12
 #define SPEED_FF_KA_DIV_LOG                 8
 
+/* Dynamic current feedforward (set over SPI in mA together with the target speed).
+ * Added to the speed loop output on top of the speed feedforward, and clamped to
+ * +/- DYNAMIC_FF_IQ_MAX_A on its own before the total is clamped to IQMAX.
+ * IQMAX_A (9.5 A) is the peak rating; the feedforward is limited to the 3.5 A
+ * sustained rating since it can be held for a whole acceleration phase. */
+#define DYNAMIC_FF_IQ_MAX_A                 3.5
+
 /* Default settings */
 #define DEFAULT_CONTROL_MODE                MCM_SPEED_MODE
 #define DEFAULT_TARGET_SPEED_RPM            0
