@@ -1513,15 +1513,15 @@
           "commutationTime": "Number.NaN",
           "KpKi": {
             "P": {
-              "num": "Number.NaN",
-              "den": "Number.NaN"
+              "num": 1630,
+              "den": 32
             },
             "I": {
-              "num": "Number.NaN",
-              "den": "Number.NaN"
+              "num": 1450,
+              "den": 8192
             }
           },
-          "autoPI": true
+          "autoPI": false
         },
         "torqueReg": {
           "target": "Number.NaN",
